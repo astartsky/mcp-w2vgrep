@@ -1,8 +1,11 @@
 import type { CallToolRequest } from "@modelcontextprotocol/sdk/types.js";
 import { execFile, execFileSync, spawn } from "node:child_process";
+import { createReadStream } from "node:fs";
+import { basename } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
-import { expandTilde, MatchLocation, parseRipgrepOutput, parseW2vgrepOutput } from "./utils.js";
+import { LineFilter } from "./line-filter.js";
+import { expandTilde, MatchLocation, parseRipgrepOutput, parseW2vgrepOutput, relativePath } from "./utils.js";
 
 const run = promisify(execFile);
 const maxBuffer = 10 * 1024 * 1024;
@@ -41,7 +44,7 @@ function validate(params: Record<string, unknown> | undefined): asserts params i
   }
 }
 
-async function runW2vgrepRecursive(binary: string, args: string[], path: string, glob: string) {
+function recursiveInput(path: string, glob: string) {
   // Stream file contents without buffering the corpus or interpreting filenames.
   // Keep the script constant and pass filenames as positional arguments.
   // Only add a separator when the last line has no newline.
@@ -66,8 +69,14 @@ async function runW2vgrepRecursive(binary: string, args: string[], path: string,
       else reject(new Error(stderr.trim() || "find failed"));
     });
   });
-  const grep = run(binary, args, { maxBuffer: 5 * maxBuffer });
-  const input = pipeline(files.stdout, grep.child.stdin!);
+  return { source: files.stdout, found };
+}
+
+async function runW2vgrep(binary: string, args: string[], path: string, glob?: string) {
+  const { source, found } = glob ? recursiveInput(path, glob) : { source: createReadStream(path) };
+  const filter = new LineFilter();
+  const grep = run(binary, args, { maxBuffer: glob ? 5 * maxBuffer : maxBuffer });
+  const input = pipeline(source, filter, grep.child.stdin!);
   const [output, status, stream] = await Promise.allSettled([grep, found, input]);
   // A model error can also break the input pipe. Report the original error first.
   if (output.status === "rejected") throw output.reason;
@@ -77,7 +86,25 @@ async function runW2vgrepRecursive(binary: string, args: string[], path: string,
     if (!output.value.stdout) throw status.reason;
     console.error("Some files were not searched:", status.reason.message);
   }
-  return output.value.stdout;
+  return { stdout: output.value.stdout, skipped: filter.skipped };
+}
+
+function findSkippedLines(path: string, glob?: string) {
+  const args = ["--no-ignore", "--hidden", "--text", "-n", "-H", "--null", "-o", "-r", "",
+    "-e", "(?-u:^[^\\n]{65536})"];
+  if (glob) args.push("--glob=" + glob);
+  args.push("--", path);
+  try {
+    const result = execFileSync("rg", args, { encoding: "utf8", maxBuffer, stdio: "pipe" });
+    const skipped = [];
+    for (const [, file, line] of result.matchAll(/([^\0]+)\0(\d+):\n/g)) {
+      skipped.push({ file: relativePath(file, path) || basename(path), line: Number(line) });
+    }
+    return skipped;
+  } catch (error) {
+    console.error("Could not locate skipped lines:", (error as Error).message);
+    return [];
+  }
 }
 
 function findMatchLocations(match: string, path: string, glob: string | undefined, context: number): MatchLocation[] {
@@ -98,7 +125,8 @@ function findMatchLocations(match: string, path: string, glob: string | undefine
   }
   args.push("-e", pattern, "--", path);
   try {
-    const result = execFileSync("rg", args, { encoding: "utf8", maxBuffer, stdio: "pipe" });
+    // Context lines arrive whole, so leave room for embedded images.
+    const result = execFileSync("rg", args, { encoding: "utf8", maxBuffer: 10 * maxBuffer, stdio: "pipe" });
     return parseRipgrepOutput(result, path, context, match);
   } catch (error) {
     // Status 1 means no match. After any other failure the match itself is
@@ -130,13 +158,16 @@ export async function search(request: CallToolRequest) {
     if (params.ignore_case) args.push("-i");
     args.push("--", params.query);
 
-    const recursive = params.recursive ?? true;
-    const result = recursive
-      ? await runW2vgrepRecursive(binary, args, searchPath, pattern)
-      : (await run(binary, [...args, searchPath], { maxBuffer })).stdout;
-    const allMatches = parseW2vgrepOutput(result);
+    const glob = params.recursive === false ? undefined : pattern;
+    const { stdout, skipped } = await runW2vgrep(binary, args, searchPath, glob);
+    const seen = new Set<string>();
+    const allMatches = parseW2vgrepOutput(stdout).filter(({ match }) => {
+      if (seen.has(match)) return false;
+      seen.add(match);
+      return true;
+    });
     for (const match of allMatches) {
-      match.locations = findMatchLocations(match.match, searchPath, recursive ? pattern : undefined, context);
+      match.locations = findMatchLocations(match.match, searchPath, glob, context);
     }
 
     // Sort by similarity descending
@@ -146,6 +177,7 @@ export async function search(request: CallToolRequest) {
       query: params.query,
       total: allMatches.length,
       matches: allMatches,
+      ...(skipped ? { skipped_lines: skipped, skipped: findSkippedLines(searchPath, glob) } : {}),
     };
 
     return { content: [{ type: "text", text: JSON.stringify(response, null, 2) }] };

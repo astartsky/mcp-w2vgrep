@@ -33,15 +33,35 @@ const name = require("node:path").basename(process.argv[1]);
 const dir = process.env.FAKE_DIR;
 const args = process.argv.slice(2);
 fs.writeFileSync(dir + "/" + name + ".args", JSON.stringify(args));
+if (name === "rg") fs.appendFileSync(dir + "/lookups", "rg\\n");
 if (name === "w2vgrep") {
   if (process.env.FAIL) {
     console.error("Error loading full model: missing");
     process.exit(1);
   }
-  const data = fs.readFileSync(args.at(-2) === "--" ? 0 : args.at(-1), "utf8");
+  const bytes = fs.readFileSync(args.at(-2) === "--" ? 0 : args.at(-1));
+  if (process.env.SCAN) {
+    fs.writeFileSync(dir + "/input", bytes);
+    let start = 0;
+    let line = 0;
+    while (start < bytes.length) {
+      const newline = bytes.indexOf(10, start);
+      const end = newline === -1 ? bytes.length : newline;
+      if (end - start >= 65536) {
+        console.error("Error reading input: bufio.Scanner: token too long");
+        break;
+      }
+      line++;
+      const value = bytes.subarray(start, end).toString().replace(/\\r$/, "");
+      if (value.includes("fear")) console.log("Similarity: 1.0000\\n" + line + ": " + value + "\\n--");
+      start = end + 1;
+    }
+    return;
+  }
+  const data = bytes.toString();
   fs.writeFileSync(dir + "/size", String(data.length));
   if (data) console.log("Similarity: 1.0000\\n1: " + (process.env.MATCH || "fear"));
-} else if (process.env.RG_FAIL) {
+} else if (process.env.RG_FAIL || (process.env.SKIP_FAIL && args.includes("--null"))) {
   process.exit(2);
 } else {
   const path = { text: args.at(-1) + "/test.md" };
@@ -185,6 +205,114 @@ it("locates matches when searching a single file", async () => {
   expect(JSON.parse(result.content[0].text).matches[0].locations).toEqual([
     { file: "test.md", line: 1, context: "fear" },
   ]);
+});
+
+it.each(["", "\r"])("checks the byte limit at EOF with suffix %j", async suffix => {
+  vi.stubEnv("SCAN", "1");
+  rmSync(join(dir, "rg"));
+  const path = join(dir, "test.md");
+  const short = "é".repeat(32767) + (suffix || "x");
+  writeFileSync(path, short);
+  const normal = await call({ recursive: false, path });
+  expect(normal.content[0].text).toBe(JSON.stringify({ query: "fear", total: 0, matches: [] }, null, 2));
+  expect(readFileSync(join(dir, "input"), "utf8")).toBe(short);
+  writeFileSync(path, "é".repeat(32767) + "x" + (suffix || "x"));
+  const result = await call({ recursive: false, path });
+  expect(JSON.parse(result.content[0].text)).toMatchObject({
+    skipped_lines: 1, skipped: [{ file: "test.md", line: 1 }],
+  });
+  expect(readFileSync(join(dir, "input"), "utf8")).toBe("\n");
+});
+
+it("keeps matches after consecutive long lines in the same file and a later file", async () => {
+  vi.stubEnv("SCAN", "1");
+  rmSync(join(dir, "rg"));
+  const first = "first\nnote.md";
+  const second = "test.md";
+  const long = Buffer.alloc(3 * 65536 + 7, 0xff);
+  long[0] = 0;
+  const contents = Buffer.concat([Buffer.from("before\r\n"), long, Buffer.from("\n" + "x".repeat(65535) + "\r\nfear\n")]);
+  writeFileSync(join(dir, first), contents);
+  writeFileSync(join(dir, second), contents);
+  writeFileSync(join(dir, "ignored.txt"), long);
+  const result = await call();
+  const response = JSON.parse(result.content[0].text);
+  expect(response.total).toBe(1);
+  expect(response.matches[0]).toMatchObject({ match: "fear", line: 4 });
+  expect(response.matches[0].locations.map(({ file, line }: { file: string; line: number }) => [file, line]).sort())
+    .toEqual([[first, 4], [second, 4]]);
+  expect(response.skipped_lines).toBe(4);
+  expect(response.skipped.map(({ file, line }: { file: string; line: number }) => [file, line]).sort())
+    .toEqual([[first, 2], [first, 3], [second, 2], [second, 3]]);
+  expect(readFileSync(join(dir, "input"), "utf8")).toBe("before\r\n\n\nfear\n".repeat(2));
+});
+
+it("streams a single file and keeps its line numbers", async () => {
+  vi.stubEnv("SCAN", "1");
+  rmSync(join(dir, "rg"));
+  const path = join(dir, "test.md");
+  writeFileSync(path, "x".repeat(65536) + "\nfear");
+  const result = await call({ recursive: false, path });
+  expect(JSON.parse(result.content[0].text)).toMatchObject({
+    skipped_lines: 1, skipped: [{ file: "test.md", line: 1 }],
+    matches: [{ line: 2, locations: [{ file: "test.md", line: 2 }] }],
+  });
+  expect(args("w2vgrep").slice(-2)).toEqual(["--", "fear"]);
+});
+
+it("leaves skipped lines out of the surrounding context", async () => {
+  vi.stubEnv("SCAN", "1");
+  rmSync(join(dir, "rg"));
+  const image = "x".repeat(6 * 1024 * 1024);
+  // Decoding turns each byte of the searched line into three.
+  const latin = Buffer.alloc(30000, 0xe9);
+  writeFileSync(join(dir, "test.md"), Buffer.concat([
+    Buffer.from(image + "\nfear\n" + image + "\r\nfear\n"), latin,
+  ]));
+  const response = JSON.parse((await call({ context: 1 })).content[0].text);
+  expect(response.skipped_lines).toBe(2);
+  expect(response.matches[0].locations).toEqual([
+    { file: "test.md", line: 2, context: "[6291456 bytes omitted]\nfear\n[6291457 bytes omitted]" },
+    { file: "test.md", line: 4, context: "[6291457 bytes omitted]\nfear\n" + latin.toString() },
+  ]);
+});
+
+it.each(["missing.md", "."])("reports an error for a single file path %s", async name => {
+  const result = await call({ recursive: false, path: join(dir, name) });
+  expect(result.isError).toBe(true);
+});
+
+it("merges identical lines before locating them and keeps the first match", async () => {
+  vi.stubEnv("SCAN", "1");
+  rmSync(join(dir, "rg"));
+  writeFileSync(join(dir, "test.md"), "fear\nfear\nfear\n");
+  const result = await call();
+  expect(JSON.parse(result.content[0].text)).toEqual({
+    query: "fear", total: 1, matches: [{
+      similarity: 1, line: 1, match: "fear", context: ["1: fear"],
+      locations: [1, 2, 3].map(line => ({ file: "test.md", line, context: "fear" })),
+    }],
+  });
+});
+
+it("looks up repeated matches once and skips the extra lookup for short lines", async () => {
+  vi.stubEnv("SCAN", "1");
+  writeFileSync(join(dir, "test.md"), "fear\nfear\n");
+  await call();
+  expect(readFileSync(join(dir, "lookups"), "utf8")).toBe("rg\n");
+  expect(args("rg")).toContain("--json");
+});
+
+it("keeps matches and the count when skipped locations fail", async () => {
+  vi.stubEnv("SCAN", "1");
+  vi.stubEnv("SKIP_FAIL", "1");
+  writeFileSync(join(dir, "test.md"), "fear\n" + "x".repeat(65536) + "\n");
+  const result = await call();
+  expect(readFileSync(join(dir, "lookups"), "utf8")).toBe("rg\nrg\n");
+  expect(JSON.parse(result.content[0].text)).toMatchObject({
+    total: 1, matches: [{ match: "fear", locations: [{ file: "test.md", line: 1 }] }],
+    skipped_lines: 1, skipped: [],
+  });
 });
 
 it("locates matches next to lines that are not valid UTF-8", async () => {

@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import { limit } from "./line-filter.js";
 
 /**
  * Interface representing a location where a match was found
@@ -85,8 +86,8 @@ export function relativePath(filePath: string, basePath: string): string {
 }
 
 // ripgrep sends text that is not valid UTF-8 as base64 bytes.
-function decode(value: { text?: string; bytes?: string }): string {
-  return value.text ?? Buffer.from(value.bytes ?? "", "base64").toString();
+function toBuffer(value: { text?: string; bytes?: string }): Buffer {
+  return value.text !== undefined ? Buffer.from(value.text) : Buffer.from(value.bytes ?? "", "base64");
 }
 
 // ripgrep merges overlapping context windows. Keep each matching line and
@@ -99,12 +100,15 @@ export function parseRipgrepOutput(output: string, basePath: string, context: nu
     if (!event) continue;
     const { type, data } = JSON.parse(event);
     if (type === "match" || type === "context") {
-      const line = decode(data.lines).replace(/\r?\n?$/, "");
+      const raw = toBuffer(data.lines);
+      const size = raw.at(-1) === 10 ? raw.length - 1 : raw.length;
+      // A skipped line, such as an embedded image, would flood the response.
+      const line = size >= limit ? `[${size} bytes omitted]` : raw.toString().replace(/\r?\n?$/, "");
       lines.set(data.line_number, line);
       if (type === "match" && line === match) matches.push(data.line_number);
     }
     if (type === "end") {
-      const file = relativePath(decode(data.path), basePath) || basename(basePath);
+      const file = relativePath(toBuffer(data.path).toString(), basePath) || basename(basePath);
       for (const line of matches) {
         const window: string[] = [];
         let start = line;

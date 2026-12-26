@@ -30,7 +30,7 @@ Use cases:
 Response format:
 {
   "query": "search term",
-  "total": 5,
+  "total": 1,
   "matches": [{
     "similarity": 0.85,
     "match": "matched text",
@@ -42,7 +42,8 @@ Response format:
   }]
 }
 
-Matches sorted by similarity (1.0 = exact match).`,
+Matches are sorted by similarity (1.0 = exact match). Each distinct match text appears once with all its locations. total counts these items.
+Lines of 65536 bytes or more before LF or EOF (including CR) are not searched. If any occur, skipped_lines counts them and skipped lists their file and line. An empty skipped array means the lookup failed.`,
       inputSchema: {
         type: "object",
         properties: {
