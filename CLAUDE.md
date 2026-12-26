@@ -27,8 +27,8 @@ docker compose build             # Docker image
 
 Multi-stage build:
 1. **golang:1.23-alpine** — builds w2vgrep and its fastText converter from a pinned commit
-2. **node:20-alpine** — builds Node.js app
-3. **node:20-alpine** — runtime (~70MB image)
+2. **node:24-alpine** — builds Node.js app
+3. **node:24-alpine** — runtime (~70MB image)
 
 ### Volumes
 

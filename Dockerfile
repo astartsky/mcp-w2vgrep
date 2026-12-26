@@ -12,7 +12,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o w2vgrep . && \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o fasttext-to-bin model_processing_utils/fasttext-to-bin.go
 
 # Stage 2: Build Node.js application
-FROM node:20-alpine AS node-builder
+FROM node:24-alpine AS node-builder
 
 WORKDIR /app
 
@@ -26,7 +26,7 @@ COPY src ./src
 RUN npm run build && npm ci --omit=dev
 
 # Stage 3: Runtime
-FROM node:20-alpine
+FROM node:24-alpine
 
 # Install runtime dependencies
 RUN apk add --no-cache ripgrep curl

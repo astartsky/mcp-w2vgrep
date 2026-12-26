@@ -64,7 +64,7 @@ The container retries interrupted downloads up to three times, waiting two secon
 - [w2vgrep](https://github.com/arunsupe/semantic-grep) binary
 - [ripgrep](https://github.com/BurntSushi/ripgrep) (`rg`)
 - Word2Vec model files (`.bin`)
-- Node.js 18+
+- Node.js 22.12+
 
 ### Getting Word2Vec Models
 

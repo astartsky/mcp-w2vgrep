@@ -12,7 +12,7 @@ it("lists tools and reports invalid arguments over stdio", () => {
       name: "semantic_search", arguments: { query: "fear", model_path: "model.bin", context: -1 },
     } },
   ];
-  const stdout = execFileSync(process.execPath, ["node_modules/vite-node/vite-node.mjs", "src/index.ts"], {
+  const stdout = execFileSync(process.execPath, ["dist/index.js"], {
     input: messages.map(message => JSON.stringify(message)).join("\n") + "\n",
     encoding: "utf8",
   });
