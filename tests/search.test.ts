@@ -172,6 +172,8 @@ it.skipIf(process.getuid?.() === 0)("locates matches and skipped lines next to a
     const result = await call();
     expect(result.isError, result.content[0].text).toBeFalsy();
     const response = JSON.parse(result.content[0].text);
+    expect(response.read_errors).toHaveLength(1);
+    expect(response.read_errors[0]).toContain("denied.md");
     expect(response.matches[0].locations.sort((a, b) => a.file.localeCompare(b.file)))
       .toEqual(files.map(file => ({ file, line: 1, context: "fear" })));
     expect(response.skipped_lines).toBe(2);
@@ -179,6 +181,21 @@ it.skipIf(process.getuid?.() === 0)("locates matches and skipped lines next to a
       .toEqual(files.map(file => ({ file, line: 2 })));
   } finally {
     chmodSync(unreadable, 0o600);
+  }
+});
+
+it.skipIf(process.getuid?.() === 0)("reports an unreadable directory alongside matches", async () => {
+  const unreadable = join(dir, "private");
+  mkdirSync(unreadable, { mode: 0o000 });
+  try {
+    const result = await call();
+    expect(result.isError).toBeFalsy();
+    const response = JSON.parse(result.content[0].text);
+    expect(response.matches[0].match).toBe("fear");
+    expect(response.read_errors).toHaveLength(1);
+    expect(response.read_errors[0]).toContain("private");
+  } finally {
+    chmodSync(unreadable, 0o700);
   }
 });
 
@@ -191,8 +208,10 @@ it("discards locations when rg is killed after writing output", async () => {
 });
 
 it("limits the error text collected from unreadable files", async () => {
+  writeFileSync(join(dir, "cat"), "#!/bin/sh\n/bin/cat \"$@\"\nprintf 'first\\n\\n' >&2\nhead -c 3000000 /dev/zero | tr '\\0' x >&2\nexit 1\n", { mode: 0o755 });
+  const partial = await call();
+  expect(JSON.parse(partial.content[0].text).read_errors).toEqual(["first", "x".repeat(4089)]);
   writeFileSync(join(dir, "test.md"), "");
-  writeFileSync(join(dir, "cat"), "#!/bin/sh\nhead -c 3000000 /dev/zero | tr '\\0' x >&2\nexit 1\n", { mode: 0o755 });
   const result = await call();
   expect(result.isError).toBe(true);
   expect(result.content[0].text.length).toBeLessThan(5000);
@@ -359,7 +378,8 @@ it("merges identical lines before locating them and keeps the first match", asyn
 it("looks up repeated matches once and skips the extra lookup for short lines", async () => {
   vi.stubEnv("SCAN", "1");
   writeFileSync(join(dir, "test.md"), "fear\nfear\n");
-  await call();
+  const result = await call();
+  expect(JSON.parse(result.content[0].text)).not.toHaveProperty("read_errors");
   expect(readFileSync(join(dir, "lookups"), "utf8")).toBe("rg\n");
   expect(args("rg")).toContain("--json");
 });

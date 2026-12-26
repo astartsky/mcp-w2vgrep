@@ -52,7 +52,7 @@ function recursiveInput(path: string, glob: string) {
     status=0
     for file do
       cat "$file" || status=1
-      if [ -n "$(tail -c 1 "$file" | LC_ALL=C tr '\\0' x)" ]; then printf '\\n'; fi
+      if [ -n "$(tail -c 1 "$file" 2>/dev/null | LC_ALL=C tr '\\0' x)" ]; then printf '\\n'; fi
     done
     exit "$status"
   `;
@@ -62,6 +62,7 @@ function recursiveInput(path: string, glob: string) {
   const found = new Promise<void>((resolve, reject) => {
     let stderr = "";
     // Keep reading so the pipe never blocks, but retain only the first messages.
+    files.stderr.setEncoding("utf8");
     files.stderr.on("data", chunk => { stderr = (stderr + chunk).slice(0, 4096); });
     files.on("error", reject);
     files.on("close", code => {
@@ -81,12 +82,14 @@ async function runW2vgrep(binary: string, args: string[], path: string, glob?: s
   // A model error can also break the input pipe. Report the original error first.
   if (output.status === "rejected") throw output.reason;
   if (stream.status === "rejected") throw stream.reason;
+  let readErrors: string | undefined;
   if (status.status === "rejected") {
     // One unreadable file must not hide the matches found in the others.
     if (!output.value.stdout) throw status.reason;
-    console.error("Some files were not searched:", status.reason.message);
+    readErrors = status.reason.message;
+    console.error("Some files were not searched:", readErrors);
   }
-  return { stdout: output.value.stdout, skipped: filter.skipped };
+  return { stdout: output.value.stdout, skipped: filter.skipped, readErrors };
 }
 
 function runRipgrep(args: string[]): string {
@@ -161,7 +164,7 @@ export async function search(request: CallToolRequest) {
     args.push("--", params.query);
 
     const glob = params.recursive === false ? undefined : pattern;
-    const { stdout, skipped } = await runW2vgrep(binary, args, searchPath, glob);
+    const { stdout, skipped, readErrors } = await runW2vgrep(binary, args, searchPath, glob);
     const seen = new Set<string>();
     const allMatches = parseW2vgrepOutput(stdout).filter(({ match }) => {
       if (seen.has(match)) return false;
@@ -180,6 +183,7 @@ export async function search(request: CallToolRequest) {
       total: allMatches.length,
       matches: allMatches,
       ...(skipped ? { skipped_lines: skipped, skipped: findSkippedLines(searchPath, glob) } : {}),
+      ...(readErrors ? { read_errors: readErrors.split("\n").filter(Boolean) } : {}),
     };
 
     return { content: [{ type: "text", text: JSON.stringify(response, null, 2) }] };

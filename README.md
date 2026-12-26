@@ -207,6 +207,8 @@ Each distinct `match` text appears once. `total` counts these items. The first o
 
 The search skips lines with 65,536 bytes or more before the newline or end of file. A carriage return counts as one byte. When the search skips any lines, `skipped_lines` counts them and `skipped` lists their relative `file` and `line`. In a match's `context`, a skipped line appears as `[N bytes omitted]`.
 
+When `read_errors` is present, the search results are incomplete. It lists the first messages about files or directories the search could not read, up to 4096 characters in total. If nothing matched, these messages are returned as an error instead.
+
 If ripgrep cannot read some files, `locations` and `skipped` can still include results from readable files. An interrupted lookup returns an empty list.
 
 Matches sorted by similarity (highest first). `similarity: 1.0` = exact match.
