@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { stripAnsi, parseW2vgrepOutput, relativePath, expandTilde, SearchMatch, MatchLocation } from "../src/utils.js";
+import { stripAnsi, parseW2vgrepOutput, parseRipgrepOutput, relativePath, expandTilde, SearchMatch, MatchLocation } from "../src/utils.js";
 
 describe("stripAnsi", () => {
   describe("removes ANSI escape codes", () => {
@@ -80,6 +80,25 @@ describe("parseW2vgrepOutput", () => {
   it("ignores invalid or empty blocks", () => {
     expect(parseW2vgrepOutput("")).toEqual([]);
     expect(parseW2vgrepOutput("Not a valid header\n1: some line")).toEqual([]);
+  });
+});
+
+describe("parseRipgrepOutput", () => {
+  it("drops a file whose read broke off instead of giving its lines to the next file", () => {
+    const event = (type: string, file: string, line?: number, text?: string) =>
+      JSON.stringify({ type, data: { path: { text: file }, line_number: line, lines: { text } } });
+    // ripgrep writes no "end" for the first file and goes on with the second.
+    const output = [
+      event("begin", "/search/a.md"),
+      event("match", "/search/a.md", 2, "fear\n"),
+      event("context", "/search/a.md", 9, "only in a\n"),
+      event("begin", "/search/b.md"),
+      event("match", "/search/b.md", 10, "fear\n"),
+      event("end", "/search/b.md"),
+    ].join("\n");
+    expect(parseRipgrepOutput(output, "/search", 1, "fear")).toEqual([
+      { file: "b.md", line: 10, context: "fear" },
+    ]);
   });
 });
 

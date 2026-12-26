@@ -99,6 +99,11 @@ export function parseRipgrepOutput(output: string, basePath: string, context: nu
   for (const event of output.split("\n")) {
     if (!event) continue;
     const { type, data } = JSON.parse(event);
+    if (type === "begin") {
+      // A read error can end the previous file without an "end" event.
+      lines.clear();
+      matches.length = 0;
+    }
     if (type === "match" || type === "context") {
       const raw = toBuffer(data.lines);
       const size = raw.at(-1) === 10 ? raw.length - 1 : raw.length;
@@ -118,8 +123,6 @@ export function parseRipgrepOutput(output: string, basePath: string, context: nu
         }
         locations.push({ file, line, context: window.join("\n") });
       }
-      lines.clear();
-      matches.length = 0;
     }
   }
   return locations;
