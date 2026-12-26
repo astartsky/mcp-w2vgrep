@@ -18,12 +18,12 @@ WORKDIR /app
 
 # Copy package files first for better layer caching
 COPY package*.json ./
-RUN npm ci --only=production
+RUN npm ci
 
 # Copy source and build
 COPY tsconfig.json ./
 COPY src ./src
-RUN npm install && npm run build
+RUN npm run build && npm ci --omit=dev
 
 # Stage 3: Runtime
 FROM node:20-alpine
