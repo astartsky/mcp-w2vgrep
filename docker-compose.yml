@@ -13,5 +13,4 @@ services:
       - DOWNLOAD_MODELS=none
     # Required for MCP stdio communication
     stdin_open: true
-    tty: true
     working_dir: /search

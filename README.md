@@ -2,7 +2,7 @@
 
 MCP server for semantic search using [w2vgrep](https://github.com/arunsupe/semantic-grep) and Word2Vec embeddings.
 
-Unlike regular grep, finds **semantically similar** words. Searching for "fear" also finds "anxiety", "terror", "dread".
+Unlike regular grep, finds **semantically similar** words. With the English model and the default threshold, searching for "fear" also finds "dread"; at 0.5 it finds "anxiety" and "panic" too.
 
 ## Docker (Recommended)
 
@@ -41,20 +41,19 @@ Replace:
 
 ### First Run (Download Models)
 
-If you don't have models, the container will download them on first run:
+If you don't have models, let the image download and convert them once. Each model is a ~1.3GB download and takes ~2.4GB after conversion; leave about 4GB free.
 
 ```bash
-# Download English model (~2.3GB)
-DOWNLOAD_MODELS=english docker compose up
+mkdir -p ~/.config/semantic-grep
 
-# Download Russian model (~2.3GB)
-DOWNLOAD_MODELS=russian docker compose up
-
-# Download both
-DOWNLOAD_MODELS=english,russian docker compose up
+# DOWNLOAD_MODELS: english, russian or english,russian
+docker run --rm \
+  -v "$HOME/.config/semantic-grep:/app/models" \
+  -e DOWNLOAD_MODELS=english \
+  mcp-w2vgrep-mcp-w2vgrep:latest true
 ```
 
-Models are saved to the `models` Docker volume.
+`true` replaces the server command, so the container exits when the model is ready.
 
 ## Native Installation
 
@@ -68,16 +67,16 @@ Models are saved to the `models` Docker volume.
 ### Getting Word2Vec Models
 
 ```bash
+git clone https://github.com/arunsupe/semantic-grep.git
 mkdir -p ~/.config/semantic-grep
 
-# English (2.3GB)
-curl -L https://dl.fbaipublicfiles.com/fasttext/vectors-crawl/cc.en.300.bin.gz | \
-  gunzip > ~/.config/semantic-grep/english.bin
-
-# Russian (2.3GB)
-curl -L https://dl.fbaipublicfiles.com/fasttext/vectors-crawl/cc.ru.300.bin.gz | \
-  gunzip > ~/.config/semantic-grep/russian.bin
+# English; for Russian use cc.ru.300.vec.gz and russian.bin
+curl -fL https://dl.fbaipublicfiles.com/fasttext/vectors-crawl/cc.en.300.vec.gz -o cc.en.300.vec.gz &&
+  gzip -dc cc.en.300.vec.gz |
+  go run semantic-grep/model_processing_utils/fasttext-to-bin.go -input - -output ~/.config/semantic-grep/english.bin
 ```
+
+Use the `.vec.gz` files: w2vgrep cannot read fastText's own `.bin` format. The converter needs Go.
 
 ### Installation
 
@@ -90,7 +89,7 @@ npm run build
 
 ### Configuration
 
-Add to `~/.claude/settings.json`:
+Add to your project's `.mcp.json`:
 
 ```json
 {

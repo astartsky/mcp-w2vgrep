@@ -4,10 +4,12 @@ FROM golang:1.23-alpine AS w2vgrep-builder
 RUN apk add --no-cache git
 
 WORKDIR /build
-RUN git clone --depth 1 https://github.com/arunsupe/semantic-grep.git .
+RUN git clone https://github.com/arunsupe/semantic-grep.git . && \
+    git checkout --detach ded610ca3243346dba9de33e07a7db775be536f7
 
 # Static build for Alpine compatibility
-RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o w2vgrep .
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o w2vgrep . && \
+    CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o fasttext-to-bin model_processing_utils/fasttext-to-bin.go
 
 # Stage 2: Build Node.js application
 FROM node:20-alpine AS node-builder
@@ -31,9 +33,8 @@ RUN apk add --no-cache ripgrep curl
 
 WORKDIR /app
 
-# Copy w2vgrep binary
-COPY --from=w2vgrep-builder /build/w2vgrep /usr/local/bin/w2vgrep
-RUN chmod +x /usr/local/bin/w2vgrep
+# Copy w2vgrep and the model converter
+COPY --from=w2vgrep-builder /build/w2vgrep /build/fasttext-to-bin /usr/local/bin/
 
 # Copy Node.js application
 COPY --from=node-builder /app/dist ./dist
@@ -55,4 +56,4 @@ ENV MODEL_DIR=/app/models
 ENV DOWNLOAD_MODELS=english
 
 ENTRYPOINT ["/entrypoint.sh"]
-CMD ["node", "dist/index.js"]
+CMD ["node", "/app/dist/index.js"]
