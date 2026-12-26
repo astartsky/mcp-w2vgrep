@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { search } from "../src/search.js";
 
@@ -65,8 +65,9 @@ if (name === "w2vgrep") {
   process.exit(2);
 } else {
   const path = { text: args.at(-1) + "/test.md" };
-  console.log(JSON.stringify({ type: "match", data: { path, line_number: 1, lines: { text: "fear" } } }));
-  console.log(JSON.stringify({ type: "end", data: { path } }));
+  fs.writeSync(1, JSON.stringify({ type: "match", data: { path, line_number: 1, lines: { text: "fear" } } }) + "\\n");
+  fs.writeSync(1, JSON.stringify({ type: "end", data: { path } }) + "\\n");
+  if (process.env.RG_KILLED) process.kill(process.pid, "SIGKILL");
 }
 `;
   for (const name of ["w2vgrep", "rg"]) {
@@ -156,6 +157,37 @@ it("keeps matches when a file is unreadable or a location lookup fails", async (
   const nothing = await call();
   expect(nothing.isError).toBe(true);
   expect(nothing.content[0].text).toContain("cat: denied");
+});
+
+it.skipIf(process.getuid?.() === 0)("locates matches and skipped lines next to an unreadable file", async () => {
+  vi.stubEnv("SCAN", "1");
+  rmSync(join(dir, "rg"));
+  const unreadable = join(dir, "denied.md");
+  writeFileSync(unreadable, "fear\n", { mode: 0o000 });
+  try {
+    const files = ["other.md", "test.md"];
+    for (const file of files) {
+      writeFileSync(join(dir, file), "fear\n" + "x".repeat(65536) + "\n");
+    }
+    const result = await call();
+    expect(result.isError, result.content[0].text).toBeFalsy();
+    const response = JSON.parse(result.content[0].text);
+    expect(response.matches[0].locations.sort((a, b) => a.file.localeCompare(b.file)))
+      .toEqual(files.map(file => ({ file, line: 1, context: "fear" })));
+    expect(response.skipped_lines).toBe(2);
+    expect(response.skipped.sort((a, b) => a.file.localeCompare(b.file)))
+      .toEqual(files.map(file => ({ file, line: 2 })));
+  } finally {
+    chmodSync(unreadable, 0o600);
+  }
+});
+
+it("discards locations when rg is killed after writing output", async () => {
+  vi.stubEnv("SCAN", "1");
+  vi.stubEnv("RG_KILLED", "1");
+  const result = await call();
+  expect(result.isError, result.content[0].text).toBeFalsy();
+  expect(JSON.parse(result.content[0].text)).toMatchObject({ total: 1, matches: [{ match: "fear", locations: [] }] });
 });
 
 it("limits the error text collected from unreadable files", async () => {
@@ -280,6 +312,35 @@ it("leaves skipped lines out of the surrounding context", async () => {
 it.each(["missing.md", "."])("reports an error for a single file path %s", async name => {
   const result = await call({ recursive: false, path: join(dir, name) });
   expect(result.isError).toBe(true);
+});
+
+it.each([0, 0xe9])("separates files ending in byte %i and skips empty files", async byte => {
+  vi.stubEnv("SCAN", "1");
+  rmSync(join(dir, "rg"));
+  const contents = Buffer.from("fear\n" + String.fromCharCode(byte), "latin1");
+  writeFileSync(join(dir, "test.md"), contents);
+  writeFileSync(join(dir, "empty.md"), "");
+  writeFileSync(join(dir, "other.md"), contents);
+  const result = await call();
+  const separated = Buffer.concat([contents, Buffer.from("\n")]);
+  expect(readFileSync(join(dir, "input"))).toEqual(Buffer.concat([separated, separated]));
+  const response = JSON.parse(result.content[0].text);
+  expect(response.total).toBe(1);
+  expect(response.matches[0].locations.sort((a, b) => a.file.localeCompare(b.file))).toEqual([
+    { file: "other.md", line: 1, context: "fear" },
+    { file: "test.md", line: 1, context: "fear" },
+  ]);
+});
+
+it("locates a line with a NUL only where the whole line matches", async () => {
+  vi.stubEnv("SCAN", "1");
+  rmSync(join(dir, "rg"));
+  writeFileSync(join(dir, "test.md"), "fear(a)b\nfear(a)\0b\n");
+  const result = await call();
+  const response = JSON.parse(result.content[0].text);
+  expect(response.matches[1]).toMatchObject({
+    match: "fear(a)\0b", locations: [{ file: "test.md", line: 2, context: "fear(a)\0b" }],
+  });
 });
 
 it("merges identical lines before locating them and keeps the first match", async () => {

@@ -205,7 +205,9 @@ In Docker, use the path inside the container. The example mounts your directory 
 
 Each distinct `match` text appears once. `total` counts these items. The first occurrence supplies the match line number across the scanned files. Each location gives the line number in its file and the surrounding text requested by `context`.
 
-The search skips lines with 65,536 bytes or more before the newline or end of file. A carriage return counts as one byte. When the search skips any lines, `skipped_lines` counts them and `skipped` lists their relative `file` and `line`. If the location lookup fails, `skipped` is empty. In a match's `context`, a skipped line appears as `[N bytes omitted]`.
+The search skips lines with 65,536 bytes or more before the newline or end of file. A carriage return counts as one byte. When the search skips any lines, `skipped_lines` counts them and `skipped` lists their relative `file` and `line`. In a match's `context`, a skipped line appears as `[N bytes omitted]`.
+
+If ripgrep cannot read some files, `locations` and `skipped` can still include results from readable files. An interrupted lookup returns an empty list.
 
 Matches sorted by similarity (highest first). `similarity: 1.0` = exact match.
 

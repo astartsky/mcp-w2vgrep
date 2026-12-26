@@ -42,8 +42,9 @@ Response format:
   }]
 }
 
-Matches are sorted by similarity (1.0 = exact match). Each distinct match text appears once with all its locations. total counts these items.
-Lines of 65536 bytes or more before LF or EOF (including CR) are not searched. If any occur, skipped_lines counts them and skipped lists their file and line. An empty skipped array means the lookup failed.`,
+Matches are sorted by similarity (1.0 = exact match). Each distinct match text appears once. total counts these items.
+Lines of 65536 bytes or more before LF or EOF (including CR) are not searched. If any occur, skipped_lines counts them and skipped lists their file and line.
+If ripgrep cannot read some files, locations and skipped can still include results from readable files. An interrupted lookup returns an empty list.`,
       inputSchema: {
         type: "object",
         properties: {

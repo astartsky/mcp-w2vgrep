@@ -52,7 +52,7 @@ function recursiveInput(path: string, glob: string) {
     status=0
     for file do
       cat "$file" || status=1
-      if [ -n "$(tail -c 1 "$file")" ]; then printf '\\n'; fi
+      if [ -n "$(tail -c 1 "$file" | LC_ALL=C tr '\\0' x)" ]; then printf '\\n'; fi
     done
     exit "$status"
   `;
@@ -89,22 +89,29 @@ async function runW2vgrep(binary: string, args: string[], path: string, glob?: s
   return { stdout: output.value.stdout, skipped: filter.skipped };
 }
 
+function runRipgrep(args: string[]): string {
+  try {
+    // Context lines arrive whole, so leave room for embedded images.
+    return execFileSync("rg", args, { encoding: "utf8", maxBuffer: 10 * maxBuffer, stdio: "pipe" });
+  } catch (error) {
+    const failure = error as NodeJS.ErrnoException & { status?: number; stdout?: string | Buffer };
+    if (failure.status === 1) return "";
+    console.error("Could not locate lines:", failure.message);
+    // A read error can leave complete results for the other files.
+    return failure.status === 2 && !failure.code ? failure.stdout?.toString() ?? "" : "";
+  }
+}
+
 function findSkippedLines(path: string, glob?: string) {
   const args = ["--no-ignore", "--hidden", "--text", "-n", "-H", "--null", "-o", "-r", "",
     "-e", "(?-u:^[^\\n]{65536})"];
   if (glob) args.push("--glob=" + glob);
   args.push("--", path);
-  try {
-    const result = execFileSync("rg", args, { encoding: "utf8", maxBuffer, stdio: "pipe" });
-    const skipped = [];
-    for (const [, file, line] of result.matchAll(/([^\0]+)\0(\d+):\n/g)) {
-      skipped.push({ file: relativePath(file, path) || basename(path), line: Number(line) });
-    }
-    return skipped;
-  } catch (error) {
-    console.error("Could not locate skipped lines:", (error as Error).message);
-    return [];
+  const skipped = [];
+  for (const [, file, line] of runRipgrep(args).matchAll(/([^\0]+)\0(\d+):\n/g)) {
+    skipped.push({ file: relativePath(file, path) || basename(path), line: Number(line) });
   }
+  return skipped;
 }
 
 function findMatchLocations(match: string, path: string, glob: string | undefined, context: number): MatchLocation[] {
@@ -115,25 +122,20 @@ function findMatchLocations(match: string, path: string, glob: string | undefine
   if (!match.includes("\r")) args.push("--crlf", "-x");
   if (glob) args.push("--glob=" + glob);
   let pattern = match;
-  if (match.includes("\ufffd")) {
-    // Decoding w2vgrep output turned bytes that are not valid UTF-8 into U+FFFD.
+  if (match.includes("\ufffd") || match.includes("\0")) {
+    // Arguments cannot contain NUL. Invalid UTF-8 decodes to U+FFFD.
     pattern = match
       .replace(/[\\^$.|?*+()[\]{}]/g, "\\$&")
+      .replaceAll("\0", "\\x00")
       .replaceAll("\ufffd", "(?-u:[\\x80-\\xff]{1,3})");
   } else {
     args.push("-F");
   }
   args.push("-e", pattern, "--", path);
   try {
-    // Context lines arrive whole, so leave room for embedded images.
-    const result = execFileSync("rg", args, { encoding: "utf8", maxBuffer: 10 * maxBuffer, stdio: "pipe" });
-    return parseRipgrepOutput(result, path, context, match);
+    return parseRipgrepOutput(runRipgrep(args), path, context, match);
   } catch (error) {
-    // Status 1 means no match. After any other failure the match itself is
-    // still valid, so return it without locations.
-    if ((error as { status?: number }).status !== 1) {
-      console.error("Could not locate a match:", (error as Error).message);
-    }
+    console.error("Could not parse match locations:", (error as Error).message);
     return [];
   }
 }
