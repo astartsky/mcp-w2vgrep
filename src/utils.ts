@@ -139,17 +139,6 @@ export function relativePath(filePath: string, basePath: string): string {
 }
 
 /**
- * Escapes special characters for use in shell commands.
- * Double quotes and backslashes need escaping inside double-quoted strings.
- *
- * @param str - The string to escape
- * @returns The escaped string safe for shell usage
- */
-export function escapeForShell(str: string): string {
-  return str.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\$/g, "\\$").replace(/`/g, "\\`");
-}
-
-/**
  * Parses ripgrep output with context to extract file locations.
  * Ripgrep output format with -n -C:
  * - Matching lines: "file:line:content"

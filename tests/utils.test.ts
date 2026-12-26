@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { stripAnsi, parseW2vgrepOutput, relativePath, expandTilde, SearchMatch, MatchLocation, escapeForShell, parseRipgrepOutput } from "../src/utils.js";
+import { stripAnsi, parseW2vgrepOutput, relativePath, expandTilde, SearchMatch, MatchLocation, parseRipgrepOutput } from "../src/utils.js";
 
 describe("stripAnsi", () => {
   describe("removes ANSI escape codes", () => {
@@ -411,36 +411,6 @@ describe("MatchLocation interface", () => {
     expect(location.file).toBe("src/utils.ts");
     expect(location.line).toBe(123);
     expect(location.context).toContain("matched line");
-  });
-});
-
-describe("escapeForShell", () => {
-  it("escapes double quotes", () => {
-    expect(escapeForShell('hello "world"')).toBe('hello \\"world\\"');
-  });
-
-  it("escapes backslashes", () => {
-    expect(escapeForShell("path\\to\\file")).toBe("path\\\\to\\\\file");
-  });
-
-  it("escapes dollar signs", () => {
-    expect(escapeForShell("$HOME/path")).toBe("\\$HOME/path");
-  });
-
-  it("escapes backticks", () => {
-    expect(escapeForShell("`command`")).toBe("\\`command\\`");
-  });
-
-  it("escapes multiple special characters", () => {
-    expect(escapeForShell('$var="value`cmd`"')).toBe('\\$var=\\"value\\`cmd\\`\\"');
-  });
-
-  it("returns unchanged string without special chars", () => {
-    expect(escapeForShell("hello world")).toBe("hello world");
-  });
-
-  it("handles empty string", () => {
-    expect(escapeForShell("")).toBe("");
   });
 });
 
