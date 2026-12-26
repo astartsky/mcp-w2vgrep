@@ -12,6 +12,8 @@ it("lists tools and reports invalid arguments over stdio", () => {
       name: "semantic_search", arguments: { query: "fear", model_path: "model.bin", context: -1 },
     } },
   ];
+  // Compile here so that a direct vitest run never checks an old build.
+  execFileSync(process.execPath, ["node_modules/typescript/bin/tsc"], { stdio: "inherit" });
   const stdout = execFileSync(process.execPath, ["dist/index.js"], {
     input: messages.map(message => JSON.stringify(message)).join("\n") + "\n",
     encoding: "utf8",
@@ -19,4 +21,4 @@ it("lists tools and reports invalid arguments over stdio", () => {
   const replies = stdout.trim().split("\n").map(line => JSON.parse(line));
   expect(replies.find(reply => reply.id === 2).result.tools[0].inputSchema.properties.path.default).toBe("/search");
   expect(replies.find(reply => reply.id === 3).result.isError).toBe(true);
-});
+}, 30_000);
