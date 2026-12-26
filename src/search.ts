@@ -48,7 +48,8 @@ async function runW2vgrepRecursive(binary: string, args: string[], path: string,
   });
   const found = new Promise<void>((resolve, reject) => {
     let stderr = "";
-    files.stderr.on("data", chunk => { stderr += chunk; });
+    // Keep reading so the pipe never blocks, but retain only the first messages.
+    files.stderr.on("data", chunk => { stderr = (stderr + chunk).slice(0, 4096); });
     files.on("error", reject);
     files.on("close", code => {
       if (code === 0) resolve();

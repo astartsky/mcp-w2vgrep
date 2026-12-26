@@ -135,3 +135,11 @@ it("keeps matches when a file is unreadable or a location lookup fails", async (
   expect(nothing.isError).toBe(true);
   expect(nothing.content[0].text).toContain("cat: denied");
 });
+
+it("limits the error text collected from unreadable files", async () => {
+  writeFileSync(join(dir, "test.md"), "");
+  writeFileSync(join(dir, "cat"), "#!/bin/sh\nhead -c 3000000 /dev/zero | tr '\\0' x >&2\nexit 1\n", { mode: 0o755 });
+  const result = await call();
+  expect(result.isError).toBe(true);
+  expect(result.content[0].text.length).toBeLessThan(5000);
+});
