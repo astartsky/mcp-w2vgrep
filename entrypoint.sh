@@ -13,6 +13,30 @@ if [ "$DOWNLOAD_MODELS" = "none" ] || [ "$DOWNLOAD_MODELS" = "skip" ]; then
     exec "$@"
 fi
 
+download_archive() {
+    local url="$1" archive="$2" attempt=1 status code
+    # A fresh curl process resumes from the current size. curl --retry
+    # can rewind the output to the size at the start of the transfer.
+    # The speed limit turns a stalled transfer into a retry.
+    while :; do
+        if status=$(curl -fL --progress-bar --connect-timeout 30 --speed-limit 1024 --speed-time 60 -C - -w '%{http_code}' "$url" -o "$archive"); then
+            return 0
+        else
+            code=$?
+        fi
+        case "$code:$status" in
+            22:416) return 0 ;; # A complete archive still needs validation.
+            33:*) rm -f "$archive" ;; # Server ignored Range.
+            5:*|6:*|7:*|18:*|28:*|35:*|52:*|55:*|56:*|92:*|22:408|22:429|22:5??) ;;
+            *) return "$code" ;;
+        esac
+        if [ "$attempt" -ge 4 ]; then return "$code"; fi
+        attempt=$((attempt + 1))
+        echo "Download interrupted (curl $code), retrying ($attempt/4)..." >&2
+        sleep 2
+    done
+}
+
 download_model() {
     local lang="$1"
     local url=""
@@ -46,8 +70,12 @@ download_model() {
     echo "This may take a while on first run..." >&2
 
     # The final name appears only after a complete download and conversion.
-    curl -fL --progress-bar "$url" -o "$filepath.vec.gz.part"
-    gzip -dc "$filepath.vec.gz.part" | fasttext-to-bin -input - -output "$filepath.part" >&2
+    download_archive "$url" "$filepath.vec.gz.part"
+    gzip -dc "$filepath.vec.gz.part" | fasttext-to-bin -input - -output "$filepath.part" >&2 || {
+        local code=$?
+        rm -f "$filepath.vec.gz.part" "$filepath.part"
+        return "$code"
+    }
     mv "$filepath.part" "$filepath"
     rm "$filepath.vec.gz.part"
 

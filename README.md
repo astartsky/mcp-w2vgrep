@@ -55,6 +55,8 @@ docker run --rm \
 
 `true` replaces the server command, so the container exits when the model is ready.
 
+The container retries interrupted downloads up to three times, waiting two seconds between attempts. Restart with the same model directory to resume a partial download. If the server ignores range requests, the download restarts from the beginning. A failed decompression or conversion removes the archive so the next run can download it again.
+
 ## Native Installation
 
 ### Requirements
