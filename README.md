@@ -116,11 +116,12 @@ Semantic search in text files using Word2Vec embeddings.
 | `query` | string | yes | Search query (single word recommended, phrases may crash) |
 | `model_path` | string | yes | Path to Word2Vec model (.bin) |
 | `threshold` | number | no | Similarity threshold (default: 0.7) |
+| `path` | string | no | Directory to search (default: `/search`). For native use, supply your directory. |
 | `glob` | string | no | File pattern (default: `*.md`) |
 | `context` | integer | no | Lines of context (default: 2, set to 0 to reduce output) |
 | `ignore_case` | boolean | no | Case-insensitive search |
 
-**Docker note:** Search path is always `/search` (mounted volume), recursive search is always enabled.
+In Docker, use the path inside the container. The example mounts your directory at `/search`.
 
 ### Threshold Guide
 
@@ -172,7 +173,9 @@ Semantic search in text files using Word2Vec embeddings.
   "matches": [
     {
       "similarity": 1.0,
+      "line": 42,
       "match": "The fear of failure...",
+      "context": ["42: The fear of failure..."],
       "locations": [
         {
           "file": "notes/psychology.md",
@@ -183,7 +186,9 @@ Semantic search in text files using Word2Vec embeddings.
     },
     {
       "similarity": 0.72,
+      "line": 15,
       "match": "Anxiety about the future",
+      "context": ["15: Anxiety about the future"],
       "locations": [
         {
           "file": "diary/2024-01.md",
@@ -195,6 +200,8 @@ Semantic search in text files using Word2Vec embeddings.
   ]
 }
 ```
+
+The match line number counts lines across the scanned files. Each location gives the line number in its file and the surrounding text requested by `context`.
 
 Matches sorted by similarity (highest first). `similarity: 1.0` = exact match.
 

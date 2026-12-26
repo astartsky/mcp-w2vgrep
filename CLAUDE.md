@@ -55,13 +55,12 @@ Multi-stage build:
 
 **Optional:**
 - `threshold` — similarity (default 0.7). WARNING: < 0.5 returns MASSIVE data
+- `path` — search directory (default `/search`)
 - `glob` — file pattern (default `*.md`)
 - `context` — lines around match (default 2, set 0 to reduce output)
 - `ignore_case` — case-insensitive search
 
-**Hardcoded (Docker):**
-- path = `/search` (mounted volume)
-- recursive = `true`
+**Docker:** The example mounts the search directory at `/search`.
 
 ## Key Implementation Details
 
@@ -76,8 +75,8 @@ Arguments come from the MCP client, so never build a shell command from them. `s
 
 ### Search Flow
 
-1. `w2vgrep` finds semantically similar text in concatenated files
-2. `ripgrep` locates exact file positions for each match
+1. `w2vgrep` scans concatenated files with context disabled so it checks every line
+2. `ripgrep` locates whole lines and supplies the requested context for each occurrence
 3. Results merged and sorted by similarity
 
 ### Limitations

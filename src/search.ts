@@ -43,7 +43,17 @@ function validate(params: Record<string, unknown> | undefined): asserts params i
 
 async function runW2vgrepRecursive(binary: string, args: string[], path: string, glob: string) {
   // Stream file contents without buffering the corpus or interpreting filenames.
-  const files = spawn("find", [path, "-name", glob, "-type", "f", "-exec", "cat", "{}", "+"], {
+  // Keep the script constant and pass filenames as positional arguments.
+  // Only add a separator when the last line has no newline.
+  const concatenate = `
+    status=0
+    for file do
+      cat "$file" || status=1
+      if [ -n "$(tail -c 1 "$file")" ]; then printf '\\n'; fi
+    done
+    exit "$status"
+  `;
+  const files = spawn("find", [path, "-name", glob, "-type", "f", "-exec", "sh", "-c", concatenate, "sh", "{}", "+"], {
     stdio: ["ignore", "pipe", "pipe"],
   });
   const found = new Promise<void>((resolve, reject) => {
@@ -70,11 +80,26 @@ async function runW2vgrepRecursive(binary: string, args: string[], path: string,
   return output.value.stdout;
 }
 
-function findMatchLocations(match: string, path: string, glob: string, context: number): MatchLocation[] {
-  const args = ["-F", "-n", "-C", String(context), "--glob=" + glob, "-e", match, "--", path];
+function findMatchLocations(match: string, path: string, glob: string | undefined, context: number): MatchLocation[] {
+  // Search the same files and count lines the same way as find and w2vgrep.
+  const args = ["--json", "--no-ignore", "--hidden", "--text", "-C", String(context)];
+  // ripgrep rejects a carriage return in the pattern when --crlf is set.
+  // The parser compares whole lines, -x only reduces the output.
+  if (!match.includes("\r")) args.push("--crlf", "-x");
+  if (glob) args.push("--glob=" + glob);
+  let pattern = match;
+  if (match.includes("\ufffd")) {
+    // Decoding w2vgrep output turned bytes that are not valid UTF-8 into U+FFFD.
+    pattern = match
+      .replace(/[\\^$.|?*+()[\]{}]/g, "\\$&")
+      .replaceAll("\ufffd", "(?-u:[\\x80-\\xff]{1,3})");
+  } else {
+    args.push("-F");
+  }
+  args.push("-e", pattern, "--", path);
   try {
     const result = execFileSync("rg", args, { encoding: "utf8", maxBuffer, stdio: "pipe" });
-    return parseRipgrepOutput(result, path);
+    return parseRipgrepOutput(result, path, context, match);
   } catch (error) {
     // Status 1 means no match. After any other failure the match itself is
     // still valid, so return it without locations.
@@ -100,7 +125,7 @@ export async function search(request: CallToolRequest) {
     const searchPath = /^[-(!]/.test(path) ? "./" + path : path;
     const context = params.context ?? 2;
     const pattern = params.glob || "*.md";
-    const args = ["--model_path=" + modelPath, "-n", "-C", String(context)];
+    const args = ["--model_path=" + modelPath, "-n", "-C", "0"];
     if (params.threshold !== undefined) args.push("--threshold=" + params.threshold);
     if (params.ignore_case) args.push("-i");
     args.push("--", params.query);
@@ -110,10 +135,8 @@ export async function search(request: CallToolRequest) {
       ? await runW2vgrepRecursive(binary, args, searchPath, pattern)
       : (await run(binary, [...args, searchPath], { maxBuffer })).stdout;
     const allMatches = parseW2vgrepOutput(result);
-    if (recursive) {
-      for (const match of allMatches) {
-        match.locations = findMatchLocations(match.match, searchPath, pattern, context);
-      }
+    for (const match of allMatches) {
+      match.locations = findMatchLocations(match.match, searchPath, recursive ? pattern : undefined, context);
     }
 
     // Sort by similarity descending

@@ -20,7 +20,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       description: `Semantic search in text files using Word2Vec embeddings.
 Unlike grep, finds semantically similar words (e.g., searching "fear" also finds "dread").
 
-Searches recursively in /search directory (mounted volume) for *.md files.
+Searches recursively for *.md files in the selected directory (default /search).
 
 Use cases:
 - Find all mentions of a concept across files
@@ -47,6 +47,7 @@ Matches sorted by similarity (1.0 = exact match).`,
         type: "object",
         properties: {
           query: { type: "string", description: "Search query (single word recommended, phrases may crash)" },
+          path: { type: "string", default: "/search", description: "Directory to search (mounted at /search in Docker)" },
           model_path: {
             type: "string",
             description:

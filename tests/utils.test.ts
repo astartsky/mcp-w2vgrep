@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { stripAnsi, parseW2vgrepOutput, relativePath, expandTilde, SearchMatch, MatchLocation, parseRipgrepOutput } from "../src/utils.js";
+import { stripAnsi, parseW2vgrepOutput, relativePath, expandTilde, SearchMatch, MatchLocation } from "../src/utils.js";
 
 describe("stripAnsi", () => {
   describe("removes ANSI escape codes", () => {
@@ -64,185 +64,22 @@ describe("stripAnsi", () => {
 });
 
 describe("parseW2vgrepOutput", () => {
-  describe("parses single block", () => {
-    it("parses a single match block with similarity and context lines", () => {
-      const output = `Similarity: 0.7500
-24: line before
-25: the matching line
-26: line after`;
-
-      const result = parseW2vgrepOutput(output);
-
-      expect(result).toHaveLength(1);
-      expect(result[0].similarity).toBe(0.75);
-      expect(result[0].context).toHaveLength(3);
-      expect(result[0].context).toContain("24: line before");
-      expect(result[0].context).toContain("25: the matching line");
-      expect(result[0].context).toContain("26: line after");
-    });
-
-    it("extracts the middle line as the match", () => {
-      const output = `Similarity: 0.8000
-10: context before
-11: the actual match
-12: context after`;
-
-      const result = parseW2vgrepOutput(output);
-
-      expect(result[0].line).toBe(11);
-      expect(result[0].match).toBe("the actual match");
-    });
-
-    it("parses exact match with similarity 1.0000", () => {
-      const output = `Similarity: 1.0000
-59: exact match line`;
-
-      const result = parseW2vgrepOutput(output);
-
-      expect(result[0].similarity).toBe(1.0);
-      expect(result[0].line).toBe(59);
-    });
+  it("keeps the complete numbered line and only splits on standalone separators", () => {
+    const output = "Similarity: 0.5242\n24:   fear--\n--\nSimilarity: 1.0000\n59: key: fear  \n--\n";
+    expect(parseW2vgrepOutput(output)).toEqual([
+      { similarity: 0.5242, line: 24, match: "  fear--", context: ["24:   fear--"] },
+      { similarity: 1, line: 59, match: "key: fear  ", context: ["59: key: fear  "] },
+    ]);
   });
 
-  describe("parses multiple blocks", () => {
-    it("parses multiple blocks separated by --", () => {
-      const output = `Similarity: 0.5242
-24: \`\`\`bash
-25: # Russian (default)
-26: ~/bin/w2vgrep -t 0.5 "тревога" file.txt
-27:
-28: # English (explicit model path)
---
-Similarity: 1.0000
-59: \`\`\`bash
-60: # Russian text
-61: ~/bin/w2vgrep -t 0.5 -n "страх" notes.md`;
-
-      const result = parseW2vgrepOutput(output);
-
-      expect(result).toHaveLength(2);
-      expect(result[0].similarity).toBe(0.5242);
-      expect(result[0].context).toHaveLength(5);
-      expect(result[1].similarity).toBe(1.0);
-      expect(result[1].context).toHaveLength(3);
-    });
-
-    it("parses blocks with varying context sizes", () => {
-      const output = `Similarity: 0.6000
-1: single line
---
-Similarity: 0.7000
-10: line 1
-11: line 2
-12: line 3
-13: line 4
-14: line 5`;
-
-      const result = parseW2vgrepOutput(output);
-
-      expect(result).toHaveLength(2);
-      expect(result[0].context).toHaveLength(1);
-      expect(result[1].context).toHaveLength(5);
-    });
+  it("strips highlighting", () => {
+    const output = "\x1b[33mSimilarity: 0.8000\x1b[0m\n10: \x1b[31mhighlighted\x1b[0m word";
+    expect(parseW2vgrepOutput(output)[0].match).toBe("highlighted word");
   });
 
-  describe("extracts line numbers correctly", () => {
-    it("extracts line numbers from format '123: content'", () => {
-      const output = `Similarity: 0.9000
-100: first line
-101: second line
-102: third line`;
-
-      const result = parseW2vgrepOutput(output);
-
-      expect(result[0].context[0]).toBe("100: first line");
-      expect(result[0].context[1]).toBe("101: second line");
-      expect(result[0].context[2]).toBe("102: third line");
-    });
-
-    it("handles large line numbers", () => {
-      const output = `Similarity: 0.8500
-9998: line before
-9999: matching line
-10000: line after`;
-
-      const result = parseW2vgrepOutput(output);
-
-      expect(result[0].line).toBe(9999);
-      expect(result[0].context).toContain("10000: line after");
-    });
-
-    it("handles single digit line numbers", () => {
-      const output = `Similarity: 0.7000
-1: first
-2: second
-3: third`;
-
-      const result = parseW2vgrepOutput(output);
-
-      expect(result[0].line).toBe(2);
-      expect(result[0].context[0]).toBe("1: first");
-    });
-  });
-
-  describe("handles edge cases", () => {
-    it("returns empty array for empty input", () => {
-      const result = parseW2vgrepOutput("");
-      expect(result).toEqual([]);
-    });
-
-    it("returns empty array for whitespace-only input", () => {
-      const result = parseW2vgrepOutput("   \n\n  ");
-      expect(result).toEqual([]);
-    });
-
-    it("ignores blocks without similarity header", () => {
-      const output = `Not a valid header
-1: some line
---
-Similarity: 0.5000
-2: valid block`;
-
-      const result = parseW2vgrepOutput(output);
-
-      expect(result).toHaveLength(1);
-      expect(result[0].similarity).toBe(0.5);
-    });
-
-    it("handles empty lines in context", () => {
-      const output = `Similarity: 0.6000
-10: line before
-11:
-12: line after`;
-
-      const result = parseW2vgrepOutput(output);
-
-      expect(result[0].context).toHaveLength(3);
-      expect(result[0].context[1]).toBe("11: ");
-    });
-
-    it("handles lines with colons in content", () => {
-      const output = `Similarity: 0.7500
-5: key: value
-6: another: thing: here
-7: end`;
-
-      const result = parseW2vgrepOutput(output);
-
-      expect(result[0].context[0]).toBe("5: key: value");
-      expect(result[0].context[1]).toBe("6: another: thing: here");
-    });
-
-    it("strips ANSI codes from output before parsing", () => {
-      const output = `\x1b[33mSimilarity: 0.8000\x1b[0m
-10: \x1b[31mhighlighted\x1b[0m word`;
-
-      const result = parseW2vgrepOutput(output);
-
-      expect(result).toHaveLength(1);
-      expect(result[0].similarity).toBe(0.8);
-      expect(result[0].context[0]).toBe("10: highlighted word");
-    });
+  it("ignores invalid or empty blocks", () => {
+    expect(parseW2vgrepOutput("")).toEqual([]);
+    expect(parseW2vgrepOutput("Not a valid header\n1: some line")).toEqual([]);
   });
 });
 
@@ -411,81 +248,5 @@ describe("MatchLocation interface", () => {
     expect(location.file).toBe("src/utils.ts");
     expect(location.line).toBe(123);
     expect(location.context).toContain("matched line");
-  });
-});
-
-describe("parseRipgrepOutput", () => {
-  it("parses single match without context", () => {
-    const output = "/home/user/project/src/file.ts:42:const foo = 'bar';";
-    const result = parseRipgrepOutput(output, "/home/user/project");
-
-    expect(result).toHaveLength(1);
-    expect(result[0].file).toBe("src/file.ts");
-    expect(result[0].line).toBe(42);
-    expect(result[0].context).toBe("const foo = 'bar';");
-  });
-
-  it("parses match with context lines", () => {
-    const output = `/path/file.ts-10-line before
-/path/file.ts:11:matched line
-/path/file.ts-12-line after`;
-    const result = parseRipgrepOutput(output, "/path");
-
-    expect(result).toHaveLength(1);
-    expect(result[0].file).toBe("file.ts");
-    expect(result[0].line).toBe(11);
-    expect(result[0].context).toBe("line before\nmatched line\nline after");
-  });
-
-  it("parses multiple blocks separated by --", () => {
-    const output = `/path/a.ts-9-before a
-/path/a.ts:10:match a
-/path/a.ts-11-after a
---
-/path/b.ts-19-before b
-/path/b.ts:20:match b
-/path/b.ts-21-after b`;
-    const result = parseRipgrepOutput(output, "/path");
-
-    expect(result).toHaveLength(2);
-    expect(result[0].file).toBe("a.ts");
-    expect(result[0].line).toBe(10);
-    expect(result[0].context).toContain("match a");
-    expect(result[1].file).toBe("b.ts");
-    expect(result[1].line).toBe(20);
-  });
-
-  it("handles content with colons", () => {
-    const output = "/path/file.ts:15:const url = 'http://example.com';";
-    const result = parseRipgrepOutput(output, "/path");
-
-    expect(result).toHaveLength(1);
-    expect(result[0].file).toBe("file.ts");
-    expect(result[0].line).toBe(15);
-    expect(result[0].context).toBe("const url = 'http://example.com';");
-  });
-
-  it("returns empty array for empty output", () => {
-    expect(parseRipgrepOutput("", "/path")).toEqual([]);
-  });
-
-  it("returns empty array for whitespace-only output", () => {
-    expect(parseRipgrepOutput("   \n\n  ", "/path")).toEqual([]);
-  });
-
-  it("handles base path with trailing slash", () => {
-    const output = "/base/path/src/file.ts:5:content";
-    const result = parseRipgrepOutput(output, "/base/path/");
-
-    expect(result[0].file).toBe("src/file.ts");
-  });
-
-  it("sorts context lines by line number", () => {
-    const output = `/path/file.ts-12-after
-/path/file.ts:11:matched
-/path/file.ts-10-before`;
-    const result = parseRipgrepOutput(output, "/path");
-
-    expect(result[0].context).toBe("before\nmatched\nafter");
   });
 });

@@ -1,3 +1,5 @@
+import { basename } from "node:path";
+
 /**
  * Interface representing a location where a match was found
  */
@@ -29,77 +31,21 @@ export function stripAnsi(str: string): string {
   return str.replace(/\x1b\[[0-9;]*m/g, "");
 }
 
-/**
- * Parses the output from w2vgrep CLI into structured SearchMatch objects.
- *
- * w2vgrep output format:
- * ```
- * Similarity: 0.5242
- * 24: line content here
- * 25: another line
- * --
- * Similarity: 1.0000
- * 59: next match line
- * ```
- *
- * @param output - Raw output string from w2vgrep command
- * @returns Array of SearchMatch objects parsed from the output
- */
+// With context disabled each block contains one numbered line.
 export function parseW2vgrepOutput(output: string): SearchMatch[] {
   const matches: SearchMatch[] = [];
-  const cleaned = stripAnsi(output);
-  const blocks = cleaned.split("--\n").filter(Boolean);
-
-  for (const block of blocks) {
-    const lines = block.trim().split("\n");
-    if (lines.length === 0) continue;
-
-    // First line should be "Similarity: X.XXXX"
-    const simMatch = lines[0].match(/Similarity:\s*([\d.]+)/);
-    if (!simMatch) continue;
-
-    const similarity = parseFloat(simMatch[1]);
-    const contextLines: string[] = [];
-    let matchLine = 0;
-    let matchWord = "";
-
-    for (let i = 1; i < lines.length; i++) {
-      const line = lines[i];
-      // Parse "123: text content"
-      const lineMatch = line.match(/^(\d+):\s*(.*)$/);
-      if (lineMatch) {
-        const lineNum = parseInt(lineMatch[1]);
-        const content = lineMatch[2];
-        contextLines.push(`${lineNum}: ${content}`);
-
-        // The line with highest similarity score is typically in the middle
-        // w2vgrep marks matched words, but we stripped ANSI, so find the middle line
-        if (i === Math.ceil(lines.length / 2)) {
-          matchLine = lineNum;
-          matchWord = content;
-        }
-      }
-    }
-
-    // Find the actual match line (middle of context)
-    if (contextLines.length > 0) {
-      const midIndex = Math.floor(contextLines.length / 2);
-      const midLine = contextLines[midIndex];
-      const midMatch = midLine.match(/^(\d+):\s*(.*)$/);
-      if (midMatch) {
-        matchLine = parseInt(midMatch[1]);
-        matchWord = midMatch[2];
-      }
-    }
-
+  for (const block of stripAnsi(output).split("\n--\n")) {
+    const [header, line] = block.split("\n");
+    const similarity = header.match(/^Similarity: ([\d.]+)$/);
+    const numbered = line?.match(/^(\d+): (.*)$/s);
+    if (!similarity || !numbered) continue;
     matches.push({
-      similarity,
-      line: matchLine,
-      match: matchWord,
-      context: contextLines,
+      similarity: Number(similarity[1]),
+      line: Number(numbered[1]),
+      match: numbered[2],
+      context: [line],
     });
   }
-
   return matches;
 }
 
@@ -138,59 +84,39 @@ export function relativePath(filePath: string, basePath: string): string {
   return filePath;
 }
 
-/**
- * Parses ripgrep output with context to extract file locations.
- * Ripgrep output format with -n -C:
- * - Matching lines: "file:line:content"
- * - Context lines: "file-line-content"
- * - Blocks separated by "--"
- *
- * @param output - Raw output from ripgrep command
- * @param basePath - Base path for relative path calculation
- * @returns Array of MatchLocation objects with context
- */
-export function parseRipgrepOutput(output: string, basePath: string): MatchLocation[] {
+// ripgrep sends text that is not valid UTF-8 as base64 bytes.
+function decode(value: { text?: string; bytes?: string }): string {
+  return value.text ?? Buffer.from(value.bytes ?? "", "base64").toString();
+}
+
+// ripgrep merges overlapping context windows. Keep each matching line and
+// reconstruct its own window from the numbered lines in the same file.
+export function parseRipgrepOutput(output: string, basePath: string, context: number, match: string): MatchLocation[] {
   const locations: MatchLocation[] = [];
-  const blocks = output.trim().split("\n--\n");
-
-  for (const block of blocks) {
-    if (!block.trim()) continue;
-
-    const lines = block.split("\n");
-    const contextLines: Array<{ num: number; text: string }> = [];
-    let matchFile = "";
-    let matchLine = 0;
-
-    for (const line of lines) {
-      if (!line) continue;
-
-      // Match line format: file:line:content (colon after line number)
-      const matchResult = line.match(/^(.+?):(\d+):(.*)$/);
-      if (matchResult) {
-        matchFile = relativePath(matchResult[1], basePath);
-        matchLine = parseInt(matchResult[2]);
-        contextLines.push({ num: parseInt(matchResult[2]), text: matchResult[3] });
-        continue;
-      }
-
-      // Context line format: file-line-content (dash after line number)
-      const contextResult = line.match(/^(.+?)-(\d+)-(.*)$/);
-      if (contextResult) {
-        contextLines.push({ num: parseInt(contextResult[2]), text: contextResult[3] });
-      }
+  const lines = new Map<number, string>();
+  const matches: number[] = [];
+  for (const event of output.split("\n")) {
+    if (!event) continue;
+    const { type, data } = JSON.parse(event);
+    if (type === "match" || type === "context") {
+      const line = decode(data.lines).replace(/\r?\n?$/, "");
+      lines.set(data.line_number, line);
+      if (type === "match" && line === match) matches.push(data.line_number);
     }
-
-    if (matchFile && matchLine > 0) {
-      // Sort context by line number, then extract just the text
-      contextLines.sort((a, b) => a.num - b.num);
-
-      locations.push({
-        file: matchFile,
-        line: matchLine,
-        context: contextLines.map(c => c.text).join("\n"),
-      });
+    if (type === "end") {
+      const file = relativePath(decode(data.path), basePath) || basename(basePath);
+      for (const line of matches) {
+        const window: string[] = [];
+        let start = line;
+        while (start > line - context && lines.has(start - 1)) start--;
+        for (let n = start; n <= line + context && lines.has(n); n++) {
+          window.push(lines.get(n)!);
+        }
+        locations.push({ file, line, context: window.join("\n") });
+      }
+      lines.clear();
+      matches.length = 0;
     }
   }
-
   return locations;
 }
